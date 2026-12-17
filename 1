@@ -1,0 +1,284 @@
+"""Habit Duel Tracker (Console) with mascot Click, +/- marks, mood log & yesterday duel."""
+import json
+from pathlib import Path
+
+DATA_FILE = Path(__file__).resolve().parent / "habit_mood_data.json"
+MASCOT = "Click"
+MOODS = ("Great", "Good", "Okay", "Tired", "Bad")
+
+
+def load_data(path=DATA_FILE):
+    empty = {"habits": [], "yesterday_done": 0, "duel_wins": 0, "mood_logs": []}
+    if not path.exists():
+        return empty
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return empty
+        return {
+            "habits": raw.get("habits", []) if isinstance(raw.get("habits"), list) else [],
+            "yesterday_done": int(raw.get("yesterday_done", 0)) if isinstance(raw.get("yesterday_done"), int) else 0,
+            "duel_wins": int(raw.get("duel_wins", 0)) if isinstance(raw.get("duel_wins"), int) else 0,
+            "mood_logs": raw.get("mood_logs", []) if isinstance(raw.get("mood_logs"), list) else [],
+        }
+    except (OSError, json.JSONDecodeError, ValueError):
+        return empty
+
+
+def save_data(data, path=DATA_FILE):
+    try:
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def count_completed(habits):
+    return sum(1 for h in habits if h.get("done_today") is True)
+
+
+def best_streak(habits):
+    return max([h.get("streak", 0) for h in habits if isinstance(h.get("streak"), int)] + [0])
+
+
+def find_habit_index(habits, name):
+    target = name.strip().lower()
+    for i, h in enumerate(habits):
+        if str(h.get("name", "")).strip().lower() == target:
+            return i
+    return -1
+
+
+def evaluate_duel(done_today, total_habits, yesterday_done):
+    diff = done_today - yesterday_done
+    if total_habits == 0:
+        return ("READY", diff, "Add a habit (option 1) to start the duel.")
+    if done_today > yesterday_done:
+        return ("AHEAD OF YESTERDAY", diff, f"You beat yesterday by +{diff}!")
+    if done_today == yesterday_done:
+        msg = "1 more habit puts you ahead!" if done_today < total_habits else "All habits done!"
+        return ("TIED WITH YESTERDAY", diff, msg)
+    need = yesterday_done - done_today + 1
+    return ("BEHIND YESTERDAY", diff, f"Yesterday: {yesterday_done}. Do {need} more to beat yesterday!")
+
+
+def make_bar(done_today, total_habits, width=10):
+    if total_habits <= 0:
+        return "[" + "." * width + "] 0%"
+    pct = int((done_today / total_habits) * 100)
+    filled = max(1, int((done_today / total_habits) * width)) if done_today > 0 else 0
+    return "[" + "#" * filled + "." * (width - filled) + f"] {pct}%"
+
+
+def print_habits(habits, title="Your habits"):
+    print(f"\n{title}:")
+    if not habits:
+        print("  (No habits yet — choose 1 to add one)")
+        return
+    for i, h in enumerate(habits, 1):
+        mark = "[+]" if h.get("done_today") else "[ ]"
+        print(f"  {i}. {mark} {h.get('name', 'Habit')} (streak: {h.get('streak', 0)})")
+
+
+def print_status(data):
+    habits, y_done = data["habits"], data["yesterday_done"]
+    done, total = count_completed(habits), len(habits)
+    status, diff, tip = evaluate_duel(done, total, y_done)
+    sign = "+" if diff > 0 else ""
+    mood_now = data["mood_logs"][-1].get("mood", "not set") if data["mood_logs"] else "not set"
+    print("\n" + "=" * 64)
+    print(f"Today: {done}/{total} | Yesterday: {y_done} | Duel: {status} ({sign}{diff})")
+    print(f"Bar: {make_bar(done, total)} | Mood: {mood_now} | Wins: {data['duel_wins']} | Streak: {best_streak(habits)}")
+    print(f"Tip: {tip}")
+    print_habits(habits)
+
+
+def add_habit(data):
+    name = " ".join(input("Enter habit name: ").strip().split())
+    if not name:
+        print("Error: habit name cannot be empty.")
+    elif find_habit_index(data["habits"], name) != -1:
+        print("Error: this habit already exists.")
+    else:
+        data["habits"].append({"name": name, "done_today": False, "streak": 0})
+        save_data(data)
+        print(f'{MASCOT}: Added "{name}".')
+
+
+def parse_plus_minus(raw_text):
+    tokens = raw_text.replace(",", " ").replace("+", " + ").replace("-", " - ").split()
+    commands, pending = [], None
+    for tok in tokens:
+        if tok.isdigit():
+            if pending is not None:
+                commands.append((pending - 1, "toggle"))
+            pending = int(tok)
+        elif tok in ("+", "-"):
+            if pending is not None:
+                commands.append((pending - 1, tok))
+                pending = None
+            else:
+                print(f'Error: sign "{tok}" has no habit number before it.')
+        else:
+            print(f'Error: invalid token "{tok}".')
+    if pending is not None:
+        commands.append((pending - 1, "toggle"))
+    return commands
+
+
+def set_habit_done(habit, make_done):
+    was_done = habit.get("done_today") is True
+    if make_done and not was_done:
+        habit["done_today"], habit["streak"] = True, habit.get("streak", 0) + 1
+        return True
+    if not make_done and was_done:
+        habit["done_today"] = False
+        habit["streak"] = max(0, habit.get("streak", 0) - 1)
+        return True
+    return False
+
+
+def mark_habits_flow(data, question="What did you do today? Mark with + or -:", require_valid=False):
+    habits = data["habits"]
+    if not habits:
+        print(f"\n{MASCOT}: {question}\n  (No habits yet — choose 1 to add one)")
+        return
+    while True:
+        print_habits(habits, f"{MASCOT}: {question}")
+        raw = input("Enter e.g. '1 + 2 -', '1+', or Enter to skip: ").strip()
+        if not raw:
+            return
+        cmds = parse_plus_minus(raw)
+        if not cmds:
+            print("Error: no valid habit marks entered. Try again.")
+            continue
+        out_of_range = [idx + 1 for idx, _ in cmds if idx < 0 or idx >= len(habits)]
+        if out_of_range:
+            bad_nums = ", ".join(f"#{n}" for n in out_of_range)
+            print(f"Error: habit {bad_nums} does not exist. Choose from the available habits (1..{len(habits)}).")
+            continue
+        changed = 0
+        for idx, action in cmds:
+            h = habits[idx]
+            target = True if action == "+" else False if action == "-" else not (h.get("done_today") is True)
+            if set_habit_done(h, target):
+                changed += 1
+        if changed:
+            save_data(data)
+        print(f"{MASCOT}: Updated {changed} habit(s)." if changed else f"{MASCOT}: No changes.")
+        if not require_valid or changed >= 0:
+            return
+
+
+def delete_habit(data):
+    habits = data["habits"]
+    if not habits:
+        print("Error: no habits to delete.")
+        return
+    print_habits(habits, "Select habit number to delete")
+    raw = input("Habit number: ").strip()
+    if not raw.isdigit() or not (1 <= int(raw) <= len(habits)):
+        print(f"Error: enter a valid number from 1 to {len(habits)}.")
+        return
+    removed = habits.pop(int(raw) - 1)
+    save_data(data)
+    print(f'{MASCOT}: Deleted "{removed.get("name", "Habit")}".')
+
+
+def ask_mood(data, completed_count, question):
+    while True:
+        print(f"\n{MASCOT}: {question}")
+        for i, m in enumerate(MOODS, 1):
+            print(f"  {i}. {m}")
+        ans = input("Choose 1-5: ").strip()
+        if ans.isdigit() and 1 <= int(ans) <= len(MOODS):
+            mood = MOODS[int(ans) - 1]
+            break
+        print(f"Error: option '{ans}' does not exist. Choose a number from 1 to {len(MOODS)}.")
+    print(f"{MASCOT}: Want to share any thoughts or worries? (type or Enter to skip)")
+    note = " ".join(input("Note: ").strip().split())
+    day = len(data["mood_logs"]) + 1
+    data["mood_logs"].append({"day": day, "mood": mood, "note": note, "completed_count": completed_count})
+    print(f'{MASCOT}: Saved "{mood}" for Day #{day}.')
+
+
+def start_new_day(data):
+    done_before = count_completed(data["habits"])
+    if data["habits"] and done_before > data["yesterday_done"]:
+        data["duel_wins"] += 1
+    ask_mood(data, done_before, "How was your day? Pick an option:")
+    data["yesterday_done"] = done_before
+    for h in data["habits"]:
+        h["done_today"] = False
+    save_data(data)
+    mark_habits_flow(data, "What did you do today? Mark with + or -:", require_valid=True)
+    print(f"\n{MASCOT}: Have a great day! See you in the next day!")
+
+
+def reset_day_one(data):
+    print(f"\n{MASCOT}: Start fresh from Day #1!\n  1. Reset days/progress (keep habits)\n  2. Full reset (clear habits too)")
+    mode = input("Choose 1 or 2 (or Enter to cancel): ").strip()
+    if mode not in ("1", "2"):
+        print(f"{MASCOT}: Reset cancelled.")
+        return
+    if mode == "2":
+        data["habits"] = []
+    else:
+        for h in data["habits"]:
+            h["done_today"], h["streak"] = False, 0
+    data["yesterday_done"], data["duel_wins"], data["mood_logs"] = 0, 0, []
+    save_data(data)
+    print(f"{MASCOT}: Reset complete! Back to Day #1.")
+
+
+def show_weekly_mood(data):
+    logs = data["mood_logs"]
+    print(f"\n{MASCOT}: Mood & notes over the last week (up to 7 entries)")
+    if not logs:
+        print("  No mood entries yet.")
+        input("\nPress Enter to return...")
+        return
+    recent, freq = logs[-7:], {}
+    for entry in recent:
+        m = str(entry.get("mood", "Okay"))
+        freq[m] = freq.get(m, 0) + 1
+        note_part = f" — {entry['note']}" if entry.get("note") else ""
+        print(f"  Day {entry.get('day', '?')}: {m} (done: {entry.get('completed_count', 0)}){note_part}")
+    print("Weekly counts:", ", ".join(f"{k}: {v}" for k, v in freq.items()))
+    input("\nPress Enter to return...")
+
+
+def run_tests():
+    sample = [{"name": "running", "done_today": True, "streak": 1}, {"name": "reading", "done_today": False, "streak": 0}]
+    assert count_completed([]) == 0 and count_completed(sample) == 1
+    assert find_habit_index([], "running") == -1 and find_habit_index(sample, "  RUNNING ") == 0
+    assert evaluate_duel(2, 2, 1)[0] == "AHEAD OF YESTERDAY" and evaluate_duel(0, 0, 0)[0] == "READY"
+    assert parse_plus_minus("1 + 2 -") == [(0, "+"), (1, "-")] and parse_plus_minus("") == []
+    assert make_bar(2, 4) == "[#####.....] 50%" and make_bar(0, 0) == "[..........] 0%"
+    print("All tests passed!")
+
+
+def main():
+    data = load_data()
+    ask_mood(data, count_completed(data["habits"]), "Hi! I'm Click. How is your mood?")
+    save_data(data)
+    while True:
+        print_status(data)
+        print("\n1.Add  2.Mark(+/-)  3.Delete  4.New day  5.Weekly mood  6.Day #1 reset  0.Exit")
+        ch = input("Choose (0-6): ").strip()
+        if ch == "1": add_habit(data)
+        elif ch == "2": mark_habits_flow(data)
+        elif ch == "3": delete_habit(data)
+        elif ch == "4": start_new_day(data)
+        elif ch == "5": show_weekly_mood(data)
+        elif ch == "6": reset_day_one(data)
+        elif ch == "0":
+            save_data(data)
+            print(f"{MASCOT}: Saved! See you in the next day!")
+            break
+        else:
+            print("Error: enter a number from 0 to 6.")
+
+
+if __name__ == "__main__":
+    run_tests()
+    main()
