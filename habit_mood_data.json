@@ -1,0 +1,70 @@
+{
+  "habits": [
+    {
+      "name": "running",
+      "done_today": false,
+      "streak": 3
+    },
+    {
+      "name": "Read 10 pages of a book",
+      "done_today": true,
+      "streak": 4
+    },
+    {
+      "name": "10-minute walk outside",
+      "done_today": false,
+      "streak": 4
+    },
+    {
+      "name": "to go to bed earlier",
+      "done_today": false,
+      "streak": 0
+    }
+  ],
+  "yesterday_done": 1,
+  "duel_wins": 2,
+  "mood_logs": [
+    {
+      "day": 1,
+      "mood": "Bad",
+      "note": "",
+      "completed_count": 0
+    },
+    {
+      "day": 2,
+      "mood": "Great",
+      "note": "",
+      "completed_count": 3
+    },
+    {
+      "day": 3,
+      "mood": "Great",
+      "note": "I'm having a great day today",
+      "completed_count": 1
+    },
+    {
+      "day": 4,
+      "mood": "Okay",
+      "note": "",
+      "completed_count": 3
+    },
+    {
+      "day": 5,
+      "mood": "Bad",
+      "note": "",
+      "completed_count": 2
+    },
+    {
+      "day": 6,
+      "mood": "Good",
+      "note": "",
+      "completed_count": 2
+    },
+    {
+      "day": 7,
+      "mood": "Okay",
+      "note": "",
+      "completed_count": 1
+    }
+  ]
+}
